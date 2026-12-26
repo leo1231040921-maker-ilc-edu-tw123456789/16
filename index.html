@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>專注力計時器 (番茄鐘)</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Inter', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: manipulation;
+        }
+        /* 等寬數字防止倒數跳動 */
+        .tabular-nums {
+            font-variant-numeric: tabular-nums;
+        }
+        /* 進度環平滑過渡效果 */
+        .progress-ring__circle {
+            transition: stroke-dashoffset 0.35s linear, stroke 0.4s ease;
+            transform: rotate(-90deg);
+            transform-origin: 50% 50%;
+        }
+        /* 專注完成時的柔和光暈動畫 */
+        @keyframes pulseGlow {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.35); }
+            50% { box-shadow: 0 0 28px 8px rgba(16, 185, 129, 0.15); }
+        }
+        .glow-complete {
+            animation: pulseGlow 1.8s infinite;
+        }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex items-center justify-center p-4 transition-colors duration-500">
+
+    <!-- 背景氛圍光暈 -->
+    <div id="ambientGlow" class="pointer-events-none fixed top-1/4 left-1/2 -translate-x-1/2 w-[480px] h-[320px] bg-rose-500/15 blur-[130px] rounded-full -z-10 transition-colors duration-700"></div>
+
+    <div id="mainCard" class="w-full max-w-md bg-slate-900/85 backdrop-blur-xl rounded-3xl shadow-2xl border border-slate-700/70 p-6 sm:p-7 flex flex-col">
+        <!-- 頂部標題與統計 -->
+        <div class="flex justify-between items-center mb-5">
+            <div>
+                <h1 class="text-xl sm:text-2xl font-black tracking-wide text-white flex items-center gap-2">
+                    🍅 專注力計時器
+                </h1>
+                <p class="text-xs text-slate-400 mt-0.5">保持節奏，高效完成每一件事</p>
+            </div>
+            <div class="text-right bg-slate-950/70 border border-slate-800 rounded-2xl px-3.5 py-1.5">
+                <div class="text-[10px] text-slate-400">今日專注</div>
+                <div id="todayCount" class="text-sm font-mono font-bold text-rose-400">0 顆 🍅</div>
+            </div>
+        </div>
+
+        <!-- 模式切換分頁 -->
+        <div class="grid grid-cols-3 gap-1.5 bg-slate-950/80 p-1.5 rounded-2xl border border-slate-800 mb-5">
+            <button data-mode="focus" class="mode-btn py-2 rounded-xl text-xs font-bold bg-rose-600 text-white shadow transition cursor-pointer">
+                專注 (25m)
+            </button>
+            <button data-mode="short" class="mode-btn py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white transition cursor-pointer">
+                短休息 (5m)
+            </button>
+            <button data-mode="long" class="mode-btn py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white transition cursor-pointer">
+                長休息 (15m)
+            </button>
+        </div>
+
+        <!-- 目前任務輸入框 -->
+        <div class="mb-4">
+            <input
+                id="taskInput"
+                type="text"
+                maxlength="40"
+                placeholder="✍️ 現在正在專注什麼任務呢？"
+                class="w-full bg-slate-950/70 border border-slate-700/80 rounded-2xl px-4 py-2.5 text-sm text-center text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-rose-500/60 transition"
+            >
+        </div>
+
+        <!-- 圓形進度環與時間顯示 -->
+        <div class="relative flex items-center justify-center my-4">
+            <svg class="w-56 h-56 sm:w-64 sm:h-64" viewBox="0 0 220 220">
+                <!-- 底層軌道 -->
+                <circle
+                    class="text-slate-800"
+                    stroke-width="10"
+                    stroke="currentColor"
+                    fill="transparent"
+                    r="96"
+                    cx="110"
+                    cy="110"
+                />
+                <!-- 動態進度條 -->
+                <circle
+                    id="progressCircle"
+                    class="progress-ring__circle text-rose-500"
+                    stroke-width="10"
+                    stroke-linecap="round"
+                    stroke="currentColor"
+                    fill="transparent"
+                    r="96"
+                    cx="110"
+                    cy="110"
+                />
+            </svg>
+            <!-- 中央時間數字與狀態 -->
+            <div class="absolute inset-0 flex flex-col items-center justify-center">
+                <div id="modeBadge" class="text-[11px] font-bold tracking-widest uppercase text-rose-300 mb-1">
+                    深度專注
+                </div>
+                <div id="timeDisplay" class="text-5xl sm:text-6xl font-mono font-black tracking-tight tabular-nums text-white select-none">
+                    25:00
+                </div>
+                <div id="statusText" class="text-xs text-slate-400 mt-2">
+                    準備就緒，按空白鍵或按鈕開始
+                </div>
+            </div>
+        </div>
+
+        <!-- 主要控制按鈕 -->
+        <div class="flex gap-3 mt-4">
+            <button id="startPauseBtn" class="flex-1 bg-rose-600 hover:bg-rose-500 active:scale-95 text-white font-bold py-3.5 rounded-2xl text-base shadow-lg transition cursor-pointer">
+                ▶ 開始專注
+            </button>
+            <button id="resetBtn" class="px-5 bg-slate-800 hover:bg-slate-700 border border-slate-700 active:scale-95 text-slate-200 font-semibold py-3.5 rounded-2xl text-sm transition cursor-pointer">
+                ↺ 重置
+            </button>
+        </div>
+
+        <!-- 底部統計摘要 -->
+        <div class="mt-6 pt-4 border-t border-slate-800 flex justify-between items-center text-xs text-slate-400">
+            <span>累積專注時間：<strong id="totalMinutesEl" class="text-slate-200 font-mono">0</strong> 分鐘</span>
+            <button id="clearStatsBtn" class="text-slate-500 hover:text-rose-400 transition cursor-pointer">
+                清除今日紀錄
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // 模式設定（秒數與主題色）
+        const MODES = {
+            focus: {
+                label: '深度專注',
+                minutes: 25,
+                btnText: 'bg-rose-600 text-white shadow',
+                ring: 'text-rose-500',
+                badge: 'text-rose-300',
+                actionBtn: 'bg-rose-600 hover:bg-rose-500',
+                glow: 'bg-rose-500/15',
+                startLabel: '▶ 開始專注'
+            },
+            short: {
+                label: '短暫休息',
+                minutes: 5,
+                btnText: 'bg-emerald-600 text-white shadow',
+                ring: 'text-emerald-500',
+                badge: 'text-emerald-300',
+                actionBtn: 'bg-emerald-600 hover:bg-emerald-500',
+                glow: 'bg-emerald-500/15',
+                startLabel: '▶ 開始休息'
+            },
+            long: {
+                label: '長休息時間',
+                minutes: 15,
+                btnText: 'bg-sky-600 text-white shadow',
+                ring: 'text-sky-500',
+                badge: 'text-sky-300',
+                actionBtn: 'bg-sky-600 hover:bg-sky-500',
+                glow: 'bg-sky-500/15',
+                startLabel: '▶ 開始長休'
+            }
+        };
+
+        // DOM 元素
+        const mainCard = document.getElementById('mainCard');
+        const ambientGlow = document.getElementById('ambientGlow');
+        const progressCircle = document.getElementById('progressCircle');
+        const modeBadge = document.getElementById('modeBadge');
+        const timeDisplay = document.getElementById('timeDisplay');
+        const statusText = document.getElementById('statusText');
+        const startPauseBtn = document.getElementById('startPauseBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const taskInput = document.getElementById('taskInput');
+        const todayCountEl = document.getElementById('todayCount');
+        const totalMinutesEl = document.getElementById('totalMinutesEl');
+        const clearStatsBtn = document.getElementById('clearStatsBtn');
+        const modeBtns = document.querySelectorAll('.mode-btn');
+
+        // 圓環周長 (r = 96)
+        const radius = 96;
+        const circumference = 2 * Math.PI * radius;
+        progressCircle.style.strokeDasharray = `${circumference} ${circumference}`;
+        progressCircle.style.strokeDashoffset = 0;
+
+        // 狀態變數
+        let currentMode = 'focus';
+        let totalSeconds = MODES.focus.minutes * 60;
+        let remainingSeconds = totalSeconds;
+        let isRunning = false;
+        let timerInterval = null;
+
+        // 讀取本地儲存的今日紀錄
+        const todayKey = new Date().toISOString().slice(0, 10);
+        let stats = JSON.parse(localStorage.getItem('focusTimerStats') || '{}');
+        if (stats.date !== todayKey) {
+            stats = { date: todayKey, count: 0, minutes: 0 };
+        }
+        taskInput.value = localStorage.getItem('focusTimerTask') || '';
+
+        function saveStats() {
+            localStorage.setItem('focusTimerStats', JSON.stringify(stats));
+        }
+
+        function renderStats() {
+            todayCountEl.textContent = `${stats.count} 顆 🍅`;
+            totalMinutesEl.textContent = stats.minutes;
+        }
+
+        // 柔和提示音（Web Audio API）
+        function playChime() {
+            try {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                const ctx = new AudioCtx();
+                const notes = [523.25, 659.25, 783.99]; // C5 - E5 - G5 柔和三和弦
+                notes.forEach((freq, idx) => {
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, ctx.currentTime + idx * 0.18);
+                    gain.gain.setValueAtTime(0, ctx.currentTime + idx * 0.18);
+                    gain.gain.linearRampToValueAtTime(0.18, ctx.currentTime + idx * 0.18 + 0.04);
+                    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.18 + 0.65);
+                    osc.connect(gain);
+                    gain.connect(ctx.destination);
+                    osc.start(ctx.currentTime + idx * 0.18);
+                    osc.stop(ctx.currentTime + idx * 0.18 + 0.7);
+                });
+            } catch (e) {}
+        }
+
+        function formatTime(sec) {
+            const m = Math.floor(sec / 60);
+            const s = sec % 60;
+            return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        }
+
+        function updateDisplay() {
+            timeDisplay.textContent = formatTime(remainingSeconds);
+            const fraction = totalSeconds > 0 ? remainingSeconds / totalSeconds : 0;
+            progressCircle.style.strokeDashoffset = circumference * (1 - fraction);
+            document.title = `${formatTime(remainingSeconds)} - ${MODES[currentMode].label}`;
+        }
+
+        function switchMode(mode) {
+            pauseTimer();
+            mainCard.classList.remove('glow-complete');
+            currentMode = mode;
+            const cfg = MODES[mode];
+
+            totalSeconds = cfg.minutes * 60;
+            remainingSeconds = totalSeconds;
+
+            modeBtns.forEach(btn => {
+                if (btn.dataset.mode === mode) {
+                    btn.className = `mode-btn py-2 rounded-xl text-xs font-bold transition cursor-pointer ${cfg.btnText}`;
+                } else {
+                    btn.className = 'mode-btn py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white transition cursor-pointer';
+                }
+            });
+
+            progressCircle.className.baseVal = `progress-ring__circle ${cfg.ring}`;
+            modeBadge.className = `text-[11px] font-bold tracking-widest uppercase mb-1 ${cfg.badge}`;
+            modeBadge.textContent = cfg.label;
+            startPauseBtn.className = `flex-1 active:scale-95 text-white font-bold py-3.5 rounded-2xl text-base shadow-lg transition cursor-pointer ${cfg.actionBtn}`;
+            startPauseBtn.textContent = cfg.startLabel;
+            ambientGlow.className = `pointer-events-none fixed top-1/4 left-1/2 -translate-x-1/2 w-[480px] h-[320px] blur-[130px] rounded-full -z-10 transition-colors duration-700 ${cfg.glow}`;
+            statusText.textContent = '準備就緒，按空白鍵或按鈕開始';
+            updateDisplay();
+        }
+
+        function startTimer() {
+            if (isRunning) return;
+            mainCard.classList.remove('glow-complete');
+            if (remainingSeconds <= 0) {
+                remainingSeconds = totalSeconds;
+            }
+            isRunning = true;
+            startPauseBtn.textContent = '⏸ 暫停';
+            statusText.textContent = currentMode === 'focus' ? '專注中，保持心流...' : '放鬆一下，伸展雙肩...';
+
+            timerInterval = setInterval(() => {
+                remainingSeconds--;
+                updateDisplay();
+
+                if (remainingSeconds <= 0) {
+                    pauseTimer();
+                    playChime();
+                    mainCard.classList.add('glow-complete');
+
+                    if (currentMode === 'focus') {
+                        stats.count += 1;
+                        stats.minutes += MODES.focus.minutes;
+                        saveStats();
+                        renderStats();
+                        statusText.textContent = '🎉 完成一顆番茄鐘！休息一下吧！';
+                    } else {
+                        statusText.textContent = '✨ 休息結束！準備開始下一輪專注！';
+                    }
+                    startPauseBtn.textContent = MODES[currentMode].startLabel;
+                }
+            }, 1000);
+        }
+
+        function pauseTimer() {
+            clearInterval(timerInterval);
+            isRunning = false;
+            if (remainingSeconds > 0 && remainingSeconds < totalSeconds) {
+                startPauseBtn.textContent = '▶ 繼續';
+                statusText.textContent = '已暫停';
+            }
+        }
+
+        function toggleTimer() {
+            if (isRunning) pauseTimer();
+            else startTimer();
+        }
+
+        function resetTimer() {
+            pauseTimer();
+            mainCard.classList.remove('glow-complete');
+            remainingSeconds = totalSeconds;
+            startPauseBtn.textContent = MODES[currentMode].startLabel;
+            statusText.textContent = '已重置，準備就緒';
+            updateDisplay();
+        }
+
+        // 事件綁定
+        modeBtns.forEach(btn => {
+            btn.addEventListener('click', () => switchMode(btn.dataset.mode));
+        });
+        startPauseBtn.addEventListener('click', toggleTimer);
+        resetBtn.addEventListener('click', resetTimer);
+
+        taskInput.addEventListener('input', () => {
+            localStorage.setItem('focusTimerTask', taskInput.value);
+        });
+
+        clearStatsBtn.addEventListener('click', () => {
+            stats = { date: todayKey, count: 0, minutes: 0 };
+            saveStats();
+            renderStats();
+        });
+
+        // 支援空白鍵開始/暫停
+        window.addEventListener('keydown', (e) => {
+            if (e.target.tagName === 'INPUT') return;
+            if (e.code === 'Space') {
+                e.preventDefault();
+                toggleTimer();
+            }
+        });
+
+        // 初始化
+        renderStats();
+        updateDisplay();
+    </script>
+</body>
+</html>
